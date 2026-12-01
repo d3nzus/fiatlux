@@ -188,6 +188,14 @@ FiatLux resolves the OS config directory and stores blueprints in `fiatlux/bluep
 | Linux | `${XDG_CONFIG_HOME:-~/.config}/fiatlux/blueprints` |
 | macOS | `~/Library/Application Support/fiatlux/blueprints` |
 
+Set `FIATLUX_CONFIG_DIR` to override the FiatLux config directory, for example to keep blueprints in a sandbox or to isolate test runs:
+
+```bash
+FIATLUX_CONFIG_DIR=/tmp/fiatlux-config fiatlux list
+```
+
+Blueprints are then read from and written to `$FIATLUX_CONFIG_DIR/blueprints`. A relative value is resolved against the current directory. The variable takes precedence over the OS config directory; when it is set but empty, FiatLux exits with an error instead of falling back to your real config.
+
 FiatLux does not use a `~/.fiatlux` directory and does not install blueprints automatically.
 
 ### Premade blueprints
@@ -215,10 +223,17 @@ fiatlux/
 │   ├── react-express.yaml     # example blueprints, imported manually
 │   └── react-vite.yaml
 ├── src/
+│   ├── bin/
+│   │   └── fl.rs              # short alias for the fiatlux binary
 │   ├── blueprint.rs           # schema parsing and file-tree generation
 │   ├── cli.rs                 # command definitions and dispatch
-│   ├── file_handler.rs        # config directory and script execution
-│   └── main.rs
+│   ├── config.rs              # blueprint config directory resolution
+│   ├── file_handler.rs        # blueprint script execution
+│   ├── lib.rs                 # crate entry point shared by both binaries
+│   └── main.rs                # fiatlux binary entry point
+├── tests/
+│   ├── common/mod.rs          # isolated environment for CLI tests
+│   └── config_dir.rs          # FIATLUX_CONFIG_DIR integration tests
 ├── Cargo.toml
 ├── CONTRIBUTING.md
 ├── LICENSE
@@ -233,6 +248,8 @@ cargo fmt --all -- --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets
 ```
+
+Integration tests set `FIATLUX_CONFIG_DIR` to a temporary directory, so `cargo test` never reads or writes your real blueprints.
 
 CI currently runs the formatting and lint checks on pushes and pull requests to `main`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution workflow.
 
