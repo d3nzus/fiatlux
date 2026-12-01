@@ -4,7 +4,7 @@ cli.rs contains cli logic using clap crate
 
 use crate::blueprint::{generate_fs, parse_source};
 use crate::config::blueprints_dir;
-use crate::file_handler::run_scripts;
+use crate::scripts::run_scripts;
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use std::path::{Component, Path, PathBuf};

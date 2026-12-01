@@ -228,9 +228,9 @@ fiatlux/
 │   ├── blueprint.rs           # schema parsing and file-tree generation
 │   ├── cli.rs                 # command definitions and dispatch
 │   ├── config.rs              # blueprint config directory resolution
-│   ├── file_handler.rs        # blueprint script execution
 │   ├── lib.rs                 # crate entry point shared by both binaries
-│   └── main.rs                # fiatlux binary entry point
+│   ├── main.rs                # fiatlux binary entry point
+│   └── scripts.rs             # blueprint script execution
 ├── tests/
 │   ├── common/mod.rs          # isolated environment for CLI tests
 │   └── config_dir.rs          # FIATLUX_CONFIG_DIR integration tests

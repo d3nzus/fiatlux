@@ -1,7 +1,7 @@
 mod blueprint;
 mod cli;
 mod config;
-mod file_handler;
+mod scripts;
 
 use std::process::ExitCode;
 
