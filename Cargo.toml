@@ -10,13 +10,15 @@ clap = { version = "4.6.6", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"
 
+# `fiatlux` and its short alias `fl` are two binary targets over the same
+# library. Keep the entry points thin; all behavior lives in `src/lib.rs`.
 [[bin]]
 name = "fiatlux"
 path = "src/main.rs"
 
 [[bin]]
 name = "fl"
-path = "src/main.rs"
+path = "src/bin/fl.rs"
 
 [dev-dependencies]
 assert_cmd = "2"
