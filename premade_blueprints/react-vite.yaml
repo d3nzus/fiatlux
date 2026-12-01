@@ -1,0 +1,8 @@
+# React + Vite, scaffolded from the official create-vite template.
+# Also installs the vite-react-best-practices agent skill.
+directories: []
+scripts:
+  - npx --yes create-vite@latest . --template react
+  - npm install
+  - npx --yes skills@latest add claudiocebpaz/vite-react-best-practices@e53dd6fcf06a3566b17cca33bfa4137bc3a81c81 --skill vite-react-best-practices --agent opencode --copy -y
+  - npm run build

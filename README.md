@@ -192,11 +192,16 @@ FiatLux does not use a `~/.fiatlux` directory and does not install blueprints au
 
 ### Premade blueprints
 
-The repository ships an example at [`premade_blueprints/react-express.yaml`](premade_blueprints/react-express.yaml). It is not read by the binary; import it manually from a clone:
+The repository ships examples in [`premade_blueprints/`](premade_blueprints): `react-express.yaml` and `react-vite.yaml`. They are not read by the binary; import them manually from a clone:
 
 ```bash
 fiatlux import react-express premade_blueprints/react-express.yaml
+fiatlux import react-vite premade_blueprints/react-vite.yaml
 ```
+
+`react-vite` delegates to the official [`create-vite`](https://github.com/vitejs/vite/tree/main/packages/create-vite) React template, so it produces a working Vite project with `dev`, `build`, `lint`, and `preview` scripts instead of a custom tree. It also installs the [`vite-react-best-practices`](https://github.com/claudiocebpaz/vite-react-best-practices) agent skill into `.agents/skills/` and writes `skills-lock.json`, pinned to commit `e53dd6f`. Refresh it later with `npx skills update` or check it with `npx skills check`.
+
+It requires network access and a current Node.js LTS, and expects an npm-safe project name (lowercase letters, digits, and hyphens).
 
 ## Repository layout
 
@@ -207,7 +212,8 @@ fiatlux/
 │   ├── DSL.md                 # blueprint documentation (being updated)
 │   └── logo.png
 ├── premade_blueprints/
-│   └── react-express.yaml     # example blueprint, imported manually
+│   ├── react-express.yaml     # example blueprints, imported manually
+│   └── react-vite.yaml
 ├── src/
 │   ├── blueprint.rs           # schema parsing and file-tree generation
 │   ├── cli.rs                 # command definitions and dispatch
