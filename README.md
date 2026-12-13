@@ -117,20 +117,24 @@ fl      <command> [arguments]
 | Command | Description |
 |---|---|
 | `fiatlux init <blueprint> <project-name>` | Create `<project-name>` in the current directory from an imported blueprint. |
-| `fiatlux init <blueprint> <project-name> --dry-run` | Print the destination that would be used, without creating files or running scripts. |
+| `fiatlux init <blueprint> <project-name> --dry-run` | Validate the blueprint and print the destination plus a plan summary, without creating files or running scripts. |
+| `fiatlux init <blueprint> <project-name> --force` | Scaffold into an existing project directory. Existing files are skipped, never overwritten. |
+| `fiatlux init <blueprint> <project-name> --keep-on-error` | Keep the partially generated project when writing or a script fails. |
 | `fiatlux list` | List the blueprint names available locally. |
 | `fiatlux import <name> <path>` | Copy a blueprint file into the local blueprint directory as `<name>.yaml`. |
 
 Notes:
 
-- `<project-name>` must be a single folder name; path separators are rejected.
+- `<project-name>` must be a single folder name. Path separators, `.`/`..`, trailing dots or spaces, the characters `<>:"|?*`, and Windows reserved device names such as `CON` or `COM1` are rejected.
+- File and directory names inside a blueprint follow the same rules. Declaring the same path twice, or as both a file and a directory, is an error.
 - `init` writes into the current working directory. Run it from the parent folder of the project you want to create.
+- If writing files or running a script fails, `init` removes the directory it created. With `--force`, only the entries added by that run are removed; pre-existing content is left untouched.
 - `import` copies the source file as-is and currently overwrites an existing blueprint with the same name without prompting.
 - `list` shows blueprints with a lowercase `.yaml` extension.
 
 ## Blueprint format
 
-A blueprint is a YAML file with two optional top-level keys: `directories` and `scripts`.
+A blueprint is a YAML file with the optional top-level keys `directories` and `scripts`. It may also declare `description`, `author`, and `version` metadata. Unknown top-level keys are rejected, and a blueprint that defines neither directories nor scripts is an error.
 
 ```yaml
 directories:
@@ -161,7 +165,7 @@ directories:
   - .gitignore        # .gitignore
 ```
 
-File names containing a `.` are kept exactly as written, including dotfiles and names such as `v1.2` or `archive.tar.gz`. A file name without a `.` gets a `.txt` extension (`TODO` becomes `TODO.txt`). Files are always created empty.
+File names containing a `.` are kept exactly as written, including dotfiles and names such as `v1.2` or `archive.tar.gz`. A file name without a `.` gets a `.txt` extension (`TODO` becomes `TODO.txt`). Files are always created empty. Every name is validated before the `.txt` fallback is applied.
 
 ### `scripts`
 
@@ -173,7 +177,7 @@ scripts:
   - npm install express
 ```
 
-Unknown top-level keys are currently ignored, so typos such as `directorie:` will not be reported. Double-check your blueprint before running it.
+Unknown top-level keys, duplicate mapping keys, duplicate or conflicting paths, and empty blueprints are rejected before anything is written, so typos such as `directorie:` fail loudly instead of producing an empty project.
 
 > [!NOTE]
 > `docs/DSL.md` is being rewritten to describe this YAML format; until then, the schema above is authoritative.
@@ -215,7 +219,7 @@ It requires network access and a current Node.js LTS, and expects an npm-safe pr
 
 ```text
 fiatlux/
-├── .github/workflows/ci.yml   # formatting and lint checks
+├── .github/workflows/ci.yml   # formatting, lint, and test checks
 ├── docs/
 │   ├── DSL.md                 # blueprint documentation (being updated)
 │   └── logo.png
@@ -225,15 +229,17 @@ fiatlux/
 ├── src/
 │   ├── bin/
 │   │   └── fl.rs              # short alias for the fiatlux binary
-│   ├── blueprint.rs           # schema parsing and file-tree generation
+│   ├── blueprint.rs           # schema parsing, plan building, file creation
 │   ├── cli.rs                 # command definitions and dispatch
 │   ├── config.rs              # blueprint config directory resolution
 │   ├── lib.rs                 # crate entry point shared by both binaries
 │   ├── main.rs                # fiatlux binary entry point
-│   └── scripts.rs             # blueprint script execution
+│   ├── scripts.rs             # blueprint script execution
+│   └── validate.rs            # path component validation
 ├── tests/
 │   ├── common/mod.rs          # isolated environment for CLI tests
-│   └── config_dir.rs          # FIATLUX_CONFIG_DIR integration tests
+│   ├── config_dir.rs          # FIATLUX_CONFIG_DIR integration tests
+│   └── init.rs                # init validation, conflicts, and rollback tests
 ├── Cargo.toml
 ├── CONTRIBUTING.md
 ├── LICENSE
@@ -251,20 +257,21 @@ cargo test --all-targets
 
 Integration tests set `FIATLUX_CONFIG_DIR` to a temporary directory, so `cargo test` never reads or writes your real blueprints.
 
-CI currently runs the formatting and lint checks on pushes and pull requests to `main`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution workflow.
+CI runs the formatting, lint, and test checks on Ubuntu for pushes and pull requests to `main`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution workflow.
 
 ## Roadmap
 
 Planned improvements, in rough priority order:
 
-- [ ] Validate project names, file entries, and blueprint files before writing anything to disk.
-- [ ] Roll back partially created projects when a write or script fails; add `--force`, `--into`, and `--keep-on-error`.
+- [x] Validate project names, file entries, and blueprint contents before writing anything to disk.
+- [x] Roll back partially created projects when a write or script fails; add `--force` and `--keep-on-error`.
+- [ ] Add `init --into <dir>` to choose the output directory.
 - [ ] Require confirmation before running blueprint scripts, with `--yes` and `--skip-scripts` escape hatches.
 - [ ] Validate blueprints on `import` and refuse to overwrite existing ones without `--force`.
 - [ ] Support file contents and `{{project_name}}`-style substitution.
 - [ ] Blueprint metadata such as `description`, `author`, and `version`.
 - [ ] First-class support for the bundled premade blueprints.
-- [ ] Integration tests and a Windows test job in CI.
+- [ ] Add a Windows test job to CI; Ubuntu already runs the full suite.
 
 ## Contributing
 
