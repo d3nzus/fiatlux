@@ -5,9 +5,10 @@ cli.rs contains cli logic using clap crate
 use crate::blueprint::{generate_fs, parse_source};
 use crate::config::blueprints_dir;
 use crate::scripts::run_scripts;
-use anyhow::{Context, bail};
+use crate::validate::validate_component;
+use anyhow::Context;
 use clap::{Parser, Subcommand};
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 
 // the CLI struct inherits from clap::Parser, which provides the command line parsing functionality
 #[derive(Parser)]
@@ -48,14 +49,8 @@ pub fn match_command() -> anyhow::Result<()> {
             project_name,
             dry_run,
         } => {
-            let project_name_path = Path::new(&project_name);
-            if !matches!(
-                project_name_path.components().next(),
-                Some(Component::Normal(_))
-            ) || project_name_path.components().count() != 1
-            {
-                bail!("project name must be a single folder name");
-            }
+            validate_component(&project_name, "project name")?;
+            validate_component(&blueprint, "blueprint name")?;
 
             let dir = blueprints_dir()?;
             let blueprint_path = dir.join(format!("{blueprint}.yaml"));
@@ -135,6 +130,8 @@ pub fn match_command() -> anyhow::Result<()> {
             blueprint_name,
             source,
         } => {
+            validate_component(&blueprint_name, "blueprint name")?;
+
             let dir = blueprints_dir()?;
             let dest = dir.join(format!("{blueprint_name}.yaml"));
 
