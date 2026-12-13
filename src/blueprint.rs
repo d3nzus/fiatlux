@@ -5,11 +5,19 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct BlueprintDef {
     #[serde(default)]
     pub directories: Vec<FsEntry>,
     #[serde(default)]
     pub scripts: Vec<String>,
+    /// Optional metadata, accepted now and displayed by later releases.
+    #[allow(dead_code)] // Read by the metadata display work in a later phase.
+    pub description: Option<String>,
+    #[allow(dead_code)]
+    pub author: Option<String>,
+    #[allow(dead_code)]
+    pub version: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -53,7 +61,16 @@ pub fn parse_source(source: &str) -> anyhow::Result<BlueprintDef> {
     serde_yaml::from_str::<serde_yaml::Value>(source).context("failed to parse blueprint YAML")?;
 
     // Parse the source again so type errors keep their line and column.
-    serde_yaml::from_str(source).context("failed to parse blueprint YAML")
+    let blueprint: BlueprintDef =
+        serde_yaml::from_str(source).context("failed to parse blueprint YAML")?;
+
+    // `deny_unknown_fields` catches typos, so an empty result here means the
+    // blueprint is intentionally empty. Scaffolding nothing is never useful.
+    if blueprint.directories.is_empty() && blueprint.scripts.is_empty() {
+        bail!("blueprint defines no directories or scripts");
+    }
+
+    Ok(blueprint)
 }
 
 /// Flattens `entries` into a [`ScaffoldPlan`], validating every component and
@@ -148,7 +165,7 @@ pub fn apply_plan(plan: &ScaffoldPlan, root: &Path) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BlueprintDef, FsEntry, build_plan};
+    use super::{BlueprintDef, FsEntry, build_plan, parse_source};
     use std::path::PathBuf;
 
     fn directories(yaml: &str) -> Vec<FsEntry> {
@@ -243,5 +260,40 @@ mod tests {
             err.to_string().contains("blueprint directory name"),
             "message was: {err}"
         );
+    }
+
+    #[test]
+    fn parse_rejects_unknown_top_level_fields() {
+        let err =
+            parse_source("directorie:\n  - main.js\n").expect_err("a misspelled field should fail");
+
+        let message = format!("{err:#}");
+        assert!(message.contains("unknown field"), "message was: {message}");
+    }
+
+    #[test]
+    fn parse_rejects_blueprints_without_entries() {
+        let err = parse_source("directories: []\nscripts: []\n")
+            .expect_err("an empty blueprint should fail");
+
+        assert!(
+            err.to_string().contains("no directories or scripts"),
+            "message was: {err}"
+        );
+    }
+
+    #[test]
+    fn parse_accepts_scripts_only_blueprints_and_metadata() {
+        let blueprint = parse_source(
+            "description: demo\nauthor: me\nversion: \"1.0\"\n\
+             directories: []\nscripts:\n  - echo ok\n",
+        )
+        .expect("scripts-only blueprints should parse");
+
+        assert!(blueprint.directories.is_empty());
+        assert_eq!(blueprint.scripts, ["echo ok"]);
+        assert_eq!(blueprint.description.as_deref(), Some("demo"));
+        assert_eq!(blueprint.author.as_deref(), Some("me"));
+        assert_eq!(blueprint.version.as_deref(), Some("1.0"));
     }
 }

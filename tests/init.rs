@@ -237,3 +237,48 @@ fn init_preserves_dotfiles_dotted_names_and_adds_txt() {
     assert!(demo.join(".gitignore").is_file());
     assert!(demo.join("v1.2").is_file());
 }
+
+#[test]
+fn init_rejects_an_unknown_top_level_field() {
+    let env = TestEnv::new();
+    env.write_blueprint("typo", "directorie:\n  - main.js\n");
+
+    env.cmd()
+        .args(["init", "typo", "demo"])
+        .assert()
+        .failure()
+        .stderr(contains("unknown field"));
+
+    assert!(
+        !env.work().join("demo").exists(),
+        "a typo must not create an empty project"
+    );
+}
+
+#[test]
+fn init_rejects_a_blueprint_with_no_directories_or_scripts() {
+    let env = TestEnv::new();
+    env.write_blueprint("empty", "directories: []\nscripts: []\n");
+
+    env.cmd()
+        .args(["init", "empty", "demo"])
+        .assert()
+        .failure()
+        .stderr(contains("no directories or scripts"));
+
+    assert!(!env.work().join("demo").exists());
+}
+
+#[test]
+fn init_accepts_scripts_only_blueprints_with_metadata() {
+    let env = TestEnv::new();
+    env.write_blueprint(
+        "meta",
+        "description: demo\nauthor: me\nversion: \"1.0\"\n\
+         directories: []\nscripts:\n  - echo ok\n",
+    );
+
+    env.cmd().args(["init", "meta", "demo"]).assert().success();
+
+    assert!(env.work().join("demo").is_dir());
+}
