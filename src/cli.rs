@@ -10,12 +10,31 @@ use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
+// ASCII banner printed above the top-level `--help` output. Kept as a separate
+// `before_help` string so subcommand help stays short. Trailing whitespace is
+// trimmed; without the `wrap_help` feature clap does not reflow these lines.
+// The first line stays on the opening quote line: a `\` line continuation
+// would strip the leading indentation of the next line.
+const BANNER: &str = "           :!  .:
+           7! ^YY.                .........                   ..       .
+          .^ !?~:                J&##&&&&&&!                 7&#Y    7GB:
+             .                   Y@@@P55PPJ.:!7:  ~!77777^ !!5@@@?7^!@@@:     !77~ ~77~ ^77!  ~77:
+   ...               .:~!~       J@@&7!!:  :&@@~.G@@@@@@@J.@@@@@@@@P7@@&:     B@@5 P@@B :G@@5G@@5.
+  .~?5!              ~~...       J@@@@@@7  ~@@@~^@@@J!&@@J ~~5@@&7~:7@@&:     B@@5 P@@G   Y@@@@?
+   ^~~7!             .?5?~       J@@&!~!:  ^@@@~^@@@!.&@@J   ?@@&.  7@@@^ ... B@@5 P@@G   !@@@&^
+   :^^:.               ^^:       Y@@&.     ~@@@~:&@@&&@@@J   ?@@@:  ?@@@&&&&&^5@@@&@@@Y  J@@#&@@!
+                                 7PP5.     :PPP^ ^YPPPPPP!   !PP5.  ~PPPPPPPP: !5PPPY!  ~PP5:^PPP^
+            .^7!.~
+            J5! ?!
+            ^^  :.";
+
 // the CLI struct inherits from clap::Parser, which provides the command line parsing functionality
 #[derive(Parser)]
 #[command(
     name = "fiatlux",
     version,
-    about = "Customizable project bootstrapper by D3nzus"
+    about = "Customizable project bootstrapper by D3nzus",
+    before_help = BANNER
 )]
 pub struct Cli {
     #[command(subcommand)]
