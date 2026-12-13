@@ -282,3 +282,135 @@ fn init_accepts_scripts_only_blueprints_with_metadata() {
 
     assert!(env.work().join("demo").is_dir());
 }
+
+#[test]
+fn init_refuses_an_existing_directory_without_force() {
+    let env = TestEnv::new();
+    env.write_blueprint("hello", "directories:\n  - main.js\n");
+
+    let demo = env.work().join("demo");
+    fs::create_dir(&demo).expect("failed to create the existing project dir");
+    fs::write(demo.join("keep.txt"), "original").expect("failed to seed a pre-existing file");
+
+    env.cmd()
+        .args(["init", "hello", "demo"])
+        .assert()
+        .failure()
+        .stderr(contains("already exists"));
+
+    assert_eq!(
+        fs::read_to_string(demo.join("keep.txt")).expect("pre-existing file was deleted"),
+        "original"
+    );
+    assert!(!demo.join("main.js").exists());
+}
+
+#[test]
+fn force_scaffolds_into_an_existing_directory_without_overwriting_files() {
+    let env = TestEnv::new();
+    env.write_blueprint(
+        "hello",
+        "directories:\n  - main.js\n  - src:\n      - app.js\n",
+    );
+
+    let demo = env.work().join("demo");
+    fs::create_dir(&demo).expect("failed to create the existing project dir");
+    fs::write(demo.join("keep.txt"), "original").expect("failed to seed a pre-existing file");
+    fs::write(demo.join("main.js"), "mine").expect("failed to seed a pre-existing file");
+
+    env.cmd()
+        .args(["init", "hello", "demo", "--force"])
+        .assert()
+        .success()
+        .stderr(contains("Skipping existing file"));
+
+    assert_eq!(
+        fs::read_to_string(demo.join("keep.txt")).expect("pre-existing file was deleted"),
+        "original"
+    );
+    assert_eq!(
+        fs::read_to_string(demo.join("main.js")).expect("existing file was deleted"),
+        "mine",
+        "an existing file was truncated"
+    );
+    assert!(demo.join("src").join("app.js").is_file());
+}
+
+#[test]
+fn failed_script_removes_a_new_project() {
+    let env = TestEnv::new();
+    env.write_blueprint("fail", "directories:\n  - main.js\nscripts:\n  - exit 1\n");
+
+    env.cmd()
+        .args(["init", "fail", "demo"])
+        .assert()
+        .failure()
+        .stderr(contains("Removed partial project"));
+
+    assert!(
+        !env.work().join("demo").exists(),
+        "a failed script must not leave a partial project"
+    );
+}
+
+#[test]
+fn keep_on_error_preserves_the_partial_project() {
+    let env = TestEnv::new();
+    env.write_blueprint("fail", "directories:\n  - main.js\nscripts:\n  - exit 1\n");
+
+    env.cmd()
+        .args(["init", "fail", "demo", "--keep-on-error"])
+        .assert()
+        .failure()
+        .stderr(contains("Kept partial project"));
+
+    assert!(
+        env.work().join("demo").join("main.js").is_file(),
+        "--keep-on-error should keep the generated files"
+    );
+}
+
+#[test]
+fn force_failure_rolls_back_only_what_this_run_created() {
+    let env = TestEnv::new();
+    env.write_blueprint("fail", "directories:\n  - main.js\nscripts:\n  - exit 1\n");
+
+    let demo = env.work().join("demo");
+    fs::create_dir(&demo).expect("failed to create the existing project dir");
+    fs::write(demo.join("keep.txt"), "original").expect("failed to seed a pre-existing file");
+
+    env.cmd()
+        .args(["init", "fail", "demo", "--force"])
+        .assert()
+        .failure()
+        .stderr(contains("left pre-existing directory"));
+
+    assert_eq!(
+        fs::read_to_string(demo.join("keep.txt")).expect("pre-existing file was deleted"),
+        "original"
+    );
+    assert!(
+        !demo.join("main.js").exists(),
+        "the scaffolded file should have been rolled back"
+    );
+}
+
+#[test]
+fn init_rejects_a_destination_that_is_not_a_directory() {
+    let env = TestEnv::new();
+    env.write_blueprint("hello", "directories:\n  - main.js\n");
+
+    let demo = env.work().join("demo");
+    fs::write(&demo, "not a directory").expect("failed to seed a file destination");
+
+    env.cmd()
+        .args(["init", "hello", "demo", "--force"])
+        .assert()
+        .failure()
+        .stderr(contains("is not a directory"));
+
+    assert_eq!(
+        fs::read_to_string(&demo).expect("the destination file was modified"),
+        "not a directory"
+    );
+}

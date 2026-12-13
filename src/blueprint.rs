@@ -143,21 +143,84 @@ fn register(
     }
 }
 
+/// Paths created by [`apply_plan`], in creation order.
+///
+/// Used to undo a failed run without deleting anything that existed before it.
+#[derive(Debug, Default)]
+pub struct Created {
+    pub dirs: Vec<PathBuf>,
+    pub files: Vec<PathBuf>,
+}
+
+impl Created {
+    /// Removes the recorded entries, newest first.
+    ///
+    /// Directories are removed only when empty, so script output and other
+    /// untracked content are left in place.
+    pub fn rollback(&self) {
+        for file in self.files.iter().rev() {
+            if let Err(err) = std::fs::remove_file(file) {
+                eprintln!("warning: could not remove `{}`: {err}", file.display());
+            }
+        }
+
+        for dir in self.dirs.iter().rev() {
+            if let Err(err) = std::fs::remove_dir(dir) {
+                eprintln!("warning: could not remove `{}`: {err}", dir.display());
+            }
+        }
+    }
+}
+
 /// Creates the planned directories and empty files under `root`.
 ///
-/// The caller is expected to have created `root` and to remove it on failure;
-/// this function does not overwrite files.
-pub fn apply_plan(plan: &ScaffoldPlan, root: &Path) -> anyhow::Result<()> {
+/// Existing directories are reused. Existing files are skipped when `force` is
+/// set and are an error otherwise, so this function never truncates a file.
+/// Everything created is recorded in `created` for rollback.
+pub fn apply_plan(
+    plan: &ScaffoldPlan,
+    root: &Path,
+    force: bool,
+    created: &mut Created,
+) -> anyhow::Result<()> {
     for relative in &plan.dirs {
         let dir = root.join(relative);
-        std::fs::create_dir_all(&dir)
-            .with_context(|| format!("could not create dir `{}`", dir.display()))?;
+        match std::fs::symlink_metadata(&dir) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => bail!(
+                "cannot create directory `{}`: the path already exists and is not a directory",
+                dir.display()
+            ),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&dir)
+                    .with_context(|| format!("could not create dir `{}`", dir.display()))?;
+                created.dirs.push(dir);
+            }
+            Err(err) => {
+                return Err(err).with_context(|| format!("could not inspect `{}`", dir.display()));
+            }
+        }
     }
 
     for relative in &plan.files {
         let file = root.join(relative);
-        std::fs::File::create_new(&file)
-            .with_context(|| format!("could not create file `{}`", file.display()))?;
+        match std::fs::symlink_metadata(&file) {
+            Ok(_) if force => {
+                eprintln!("Skipping existing file `{}`", file.display());
+            }
+            Ok(_) => bail!(
+                "file `{}` already exists; refusing to overwrite it",
+                file.display()
+            ),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::File::create_new(&file)
+                    .with_context(|| format!("could not create file `{}`", file.display()))?;
+                created.files.push(file);
+            }
+            Err(err) => {
+                return Err(err).with_context(|| format!("could not inspect `{}`", file.display()));
+            }
+        }
     }
 
     Ok(())

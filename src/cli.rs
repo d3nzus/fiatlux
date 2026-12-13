@@ -2,11 +2,11 @@
 cli.rs contains cli logic using clap crate
 */
 
-use crate::blueprint::{apply_plan, build_plan, parse_source};
+use crate::blueprint::{Created, apply_plan, build_plan, parse_source};
 use crate::config::blueprints_dir;
 use crate::scripts::run_scripts;
 use crate::validate::validate_component;
-use anyhow::Context;
+use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -28,8 +28,15 @@ pub enum Commands {
     Init {
         blueprint: String,
         project_name: String,
+        /// Print the plan without creating files or running scripts
         #[arg(long)]
         dry_run: bool,
+        /// Scaffold into an existing project directory; existing files are skipped
+        #[arg(long)]
+        force: bool,
+        /// Keep the partially generated project when writing or a script fails
+        #[arg(long)]
+        keep_on_error: bool,
     },
     /// - lists usable blueprints
     List,
@@ -48,6 +55,8 @@ pub fn match_command() -> anyhow::Result<()> {
             blueprint,
             project_name,
             dry_run,
+            force,
+            keep_on_error,
         } => {
             validate_component(&project_name, "project name")?;
             validate_component(&blueprint, "blueprint name")?;
@@ -89,25 +98,86 @@ pub fn match_command() -> anyhow::Result<()> {
                 return Ok(());
             }
 
-            std::fs::create_dir(&destination).with_context(|| {
-                format!(
-                    "could not create project directory `{}`",
+            let destination_exists = match std::fs::symlink_metadata(&destination) {
+                Ok(meta) if !meta.is_dir() => bail!(
+                    "destination `{}` exists and is not a directory",
                     destination.display()
-                )
-            })?;
-            println!("Created project directory `{}`", destination.display());
+                ),
+                Ok(_) => true,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+                Err(err) => {
+                    return Err(err)
+                        .with_context(|| format!("could not inspect `{}`", destination.display()));
+                }
+            };
 
-            apply_plan(&plan, &destination).with_context(|| {
-                format!("could not generate project in `{}`", destination.display())
-            })?;
-            println!("Generated project files in `{}`", destination.display());
-
-            run_scripts(&blueprint_def.scripts, &destination).with_context(|| {
-                format!(
-                    "could not run blueprint scripts in `{}`",
+            if destination_exists && !force {
+                bail!(
+                    "project directory `{}` already exists; pass `--force` to scaffold into it",
                     destination.display()
-                )
-            })?;
+                );
+            }
+
+            if destination_exists {
+                println!(
+                    "Reusing existing project directory `{}`",
+                    destination.display()
+                );
+            } else {
+                std::fs::create_dir(&destination).with_context(|| {
+                    format!(
+                        "could not create project directory `{}`",
+                        destination.display()
+                    )
+                })?;
+                println!("Created project directory `{}`", destination.display());
+            }
+
+            let mut created = Created::default();
+            let outcome = apply_plan(&plan, &destination, force, &mut created)
+                .with_context(|| {
+                    format!("could not generate project in `{}`", destination.display())
+                })
+                .and_then(|()| {
+                    println!("Generated project files in `{}`", destination.display());
+
+                    run_scripts(&blueprint_def.scripts, &destination).with_context(|| {
+                        format!(
+                            "could not run blueprint scripts in `{}`",
+                            destination.display()
+                        )
+                    })
+                });
+
+            if let Err(err) = outcome {
+                if keep_on_error {
+                    eprintln!(
+                        "Kept partial project at `{}` (--keep-on-error)",
+                        destination.display()
+                    );
+                } else if destination_exists {
+                    // Only remove what this run created; pre-existing content
+                    // and anything produced by the scripts stays.
+                    created.rollback();
+                    eprintln!(
+                        "warning: left pre-existing directory `{}` in place",
+                        destination.display()
+                    );
+                } else {
+                    match std::fs::remove_dir_all(&destination) {
+                        Ok(()) => {
+                            eprintln!("Removed partial project at `{}`", destination.display())
+                        }
+                        Err(cleanup) => eprintln!(
+                            "warning: could not remove `{}`: {cleanup}",
+                            destination.display()
+                        ),
+                    }
+                }
+
+                return Err(err);
+            }
+
             println!("Successfully ran blueprint scripts");
 
             println!("Scaffolded '{project_name}' at {}", destination.display());
