@@ -115,3 +115,125 @@ fn import_rejects_a_traversing_blueprint_name() {
         "an invalid blueprint name must not create the blueprints directory"
     );
 }
+
+#[test]
+fn init_rejects_a_traversing_file_entry() {
+    let env = TestEnv::new();
+    env.write_blueprint("evil", "directories:\n  - ../escape\n");
+
+    env.cmd()
+        .args(["init", "evil", "demo"])
+        .assert()
+        .failure()
+        .stderr(contains("blueprint file name"));
+
+    assert!(
+        !env.work().join("demo").exists(),
+        "an invalid file entry must not scaffold anything"
+    );
+    assert!(
+        !env.work().join("escape").exists(),
+        "a file entry escaped the project root"
+    );
+}
+
+#[test]
+fn init_rejects_a_traversing_directory_entry() {
+    let env = TestEnv::new();
+    env.write_blueprint("evil", "directories:\n  - ../escape: []\n");
+
+    env.cmd()
+        .args(["init", "evil", "demo"])
+        .assert()
+        .failure()
+        .stderr(contains("blueprint directory name"));
+
+    assert!(!env.work().join("demo").exists());
+    assert!(!env.work().join("escape").exists());
+}
+
+#[test]
+fn init_rejects_duplicate_paths() {
+    let env = TestEnv::new();
+    env.write_blueprint("dupes", "directories:\n  - README\n  - README\n");
+
+    env.cmd()
+        .args(["init", "dupes", "demo"])
+        .assert()
+        .failure()
+        .stderr(contains("twice as a file"));
+}
+
+#[test]
+fn init_rejects_file_and_directory_conflicts() {
+    let env = TestEnv::new();
+    env.write_blueprint("conflict", "directories:\n  - src.txt\n  - src.txt: []\n");
+
+    env.cmd()
+        .args(["init", "conflict", "demo"])
+        .assert()
+        .failure()
+        .stderr(contains("both a file and a directory"));
+}
+
+#[test]
+fn init_rejects_duplicate_yaml_keys_in_nested_entries() {
+    let env = TestEnv::new();
+    env.write_blueprint(
+        "dupes",
+        "directories:\n  - src:\n      nested: [a.js]\n      nested: [b.js]\n",
+    );
+
+    env.cmd()
+        .args(["init", "dupes", "demo"])
+        .assert()
+        .failure()
+        .stderr(contains("duplicate"));
+
+    assert!(!env.work().join("demo").exists());
+}
+
+#[test]
+fn dry_run_rejects_an_invalid_blueprint_without_creating_anything() {
+    let env = TestEnv::new();
+    env.write_blueprint("evil", "directories:\n  - ../escape\n");
+
+    env.cmd()
+        .args(["init", "evil", "demo", "--dry-run"])
+        .assert()
+        .failure()
+        .stderr(contains("blueprint file name"));
+
+    assert!(!env.work().join("demo").exists());
+}
+
+#[test]
+fn dry_run_reports_the_plan_without_creating_anything() {
+    let env = TestEnv::new();
+    env.write_blueprint("hello", "directories:\n  - src:\n      - main.js\n");
+
+    env.cmd()
+        .args(["init", "hello", "demo", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(contains("1 directories, 1 files, 0 scripts"));
+
+    assert!(!env.work().join("demo").exists());
+}
+
+#[test]
+fn init_preserves_dotfiles_dotted_names_and_adds_txt() {
+    let env = TestEnv::new();
+    env.write_blueprint(
+        "mixed",
+        "directories:\n  - src:\n      - main.js\n  - TODO\n  - .gitignore\n  - v1.2\n",
+    );
+
+    env.cmd().args(["init", "mixed", "demo"]).assert().success();
+
+    let demo = env.work().join("demo");
+    assert!(demo.join("src").join("main.js").is_file());
+    assert!(demo.join("TODO.txt").is_file());
+    assert!(demo.join(".gitignore").is_file());
+    assert!(demo.join("v1.2").is_file());
+}

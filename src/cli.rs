@@ -2,7 +2,7 @@
 cli.rs contains cli logic using clap crate
 */
 
-use crate::blueprint::{generate_fs, parse_source};
+use crate::blueprint::{apply_plan, build_plan, parse_source};
 use crate::config::blueprints_dir;
 use crate::scripts::run_scripts;
 use crate::validate::validate_component;
@@ -66,6 +66,11 @@ pub fn match_command() -> anyhow::Result<()> {
                 format!("could not parse blueprint `{}`", blueprint_path.display())
             })?;
 
+            // Build the plan before the dry-run branch so semantic problems
+            // (invalid names, duplicate paths, conflicts) fail in a dry run too.
+            let plan = build_plan(&blueprint_def.directories)
+                .with_context(|| format!("invalid blueprint `{}`", blueprint_path.display()))?;
+
             let destination = std::env::current_dir()
                 .context("could not determine the current working directory")?
                 .join(&project_name);
@@ -74,6 +79,12 @@ pub fn match_command() -> anyhow::Result<()> {
                 println!(
                     "Would scaffold '{project_name}' with '{blueprint}' at {}",
                     destination.display()
+                );
+                println!(
+                    "  {} directories, {} files, {} scripts",
+                    plan.dirs.len(),
+                    plan.files.len(),
+                    blueprint_def.scripts.len()
                 );
                 return Ok(());
             }
@@ -86,7 +97,7 @@ pub fn match_command() -> anyhow::Result<()> {
             })?;
             println!("Created project directory `{}`", destination.display());
 
-            generate_fs(&blueprint_def.directories, &destination).with_context(|| {
+            apply_plan(&plan, &destination).with_context(|| {
                 format!("could not generate project in `{}`", destination.display())
             })?;
             println!("Generated project files in `{}`", destination.display());
