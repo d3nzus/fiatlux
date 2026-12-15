@@ -5,6 +5,7 @@ cli.rs contains cli logic using clap crate
 use crate::blueprint::{Created, apply_plan, build_plan, parse_source};
 use crate::config::blueprints_dir;
 use crate::scripts::run_scripts;
+use crate::snapshot::Snapshot;
 use crate::validate::validate_component;
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
@@ -137,6 +138,21 @@ pub fn match_command() -> anyhow::Result<()> {
                 );
             }
 
+            // A forced run with scripts can modify pre-existing files and
+            // create untracked output, so snapshot the directory before
+            // touching it. A failed run restores this snapshot verbatim.
+            let mut snapshot =
+                if destination_exists && !keep_on_error && !blueprint_def.scripts.is_empty() {
+                    Some(Snapshot::capture(&destination).with_context(|| {
+                        format!(
+                            "could not back up existing project directory `{}`",
+                            destination.display()
+                        )
+                    })?)
+                } else {
+                    None
+                };
+
             if destination_exists {
                 println!(
                     "Reusing existing project directory `{}`",
@@ -174,9 +190,21 @@ pub fn match_command() -> anyhow::Result<()> {
                         "Kept partial project at `{}` (--keep-on-error)",
                         destination.display()
                     );
+                } else if let Some(snapshot) = snapshot.take() {
+                    match snapshot.restore() {
+                        Ok(()) => eprintln!(
+                            "warning: left pre-existing directory `{}` in place; \
+                             restored its previous contents",
+                            destination.display()
+                        ),
+                        Err(restore) => eprintln!(
+                            "warning: could not restore pre-existing directory `{}`: {restore:#}",
+                            destination.display()
+                        ),
+                    }
                 } else if destination_exists {
                     // Only remove what this run created; pre-existing content
-                    // and anything produced by the scripts stays.
+                    // stays in place.
                     created.rollback();
                     eprintln!(
                         "warning: left pre-existing directory `{}` in place",
@@ -195,6 +223,11 @@ pub fn match_command() -> anyhow::Result<()> {
                 }
 
                 return Err(err);
+            }
+
+            let discard = snapshot.take().map(Snapshot::discard);
+            if let Some(Err(err)) = discard {
+                eprintln!("warning: {err:#}");
             }
 
             println!("Successfully ran blueprint scripts");

@@ -414,3 +414,141 @@ fn init_rejects_a_destination_that_is_not_a_directory() {
         "not a directory"
     );
 }
+
+#[test]
+fn force_rejects_a_directory_at_a_planned_file_path() {
+    let env = TestEnv::new();
+    env.write_blueprint("hello", "directories:\n  - main.js\n");
+
+    let demo = env.work().join("demo");
+    let existing_dir = demo.join("main.js");
+    fs::create_dir_all(&existing_dir).expect("failed to seed a directory at the file path");
+    fs::write(existing_dir.join("nested.txt"), "keep").expect("failed to seed a nested file");
+
+    env.cmd()
+        .args(["init", "hello", "demo", "--force"])
+        .assert()
+        .failure()
+        .stderr(contains("is a directory"));
+
+    assert_eq!(
+        fs::read_to_string(existing_dir.join("nested.txt"))
+            .expect("the existing directory contents were touched"),
+        "keep"
+    );
+}
+
+#[test]
+fn init_rejects_case_only_path_collisions() {
+    let env = TestEnv::new();
+    env.write_blueprint("case", "directories:\n  - README.md\n  - readme.md\n");
+
+    env.cmd()
+        .args(["init", "case", "demo"])
+        .assert()
+        .failure()
+        .stderr(contains("case-insensitive"));
+
+    assert!(!env.work().join("demo").exists());
+}
+
+#[test]
+fn force_script_failure_restores_modified_files_and_removes_script_output() {
+    let env = TestEnv::new();
+    env.write_blueprint(
+        "mutate",
+        "directories:\n  - main.js\n  - src: []\nscripts:\n\
+         \x20 - echo changed > keep.txt\n\
+         \x20 - mkdir out\n\
+         \x20 - echo junk > out/file.txt\n\
+         \x20 - echo junk > src/extra.txt\n\
+         \x20 - exit 1\n",
+    );
+
+    let demo = env.work().join("demo");
+    fs::create_dir(&demo).expect("failed to create the existing project dir");
+    fs::write(demo.join("keep.txt"), "original").expect("failed to seed a pre-existing file");
+    fs::create_dir(demo.join("existing")).expect("failed to seed a pre-existing dir");
+    fs::write(demo.join("existing").join("note.txt"), "keep")
+        .expect("failed to seed a pre-existing nested file");
+
+    env.cmd()
+        .args(["init", "mutate", "demo", "--force"])
+        .assert()
+        .failure()
+        .stderr(contains("restored its previous contents"));
+
+    assert_eq!(
+        fs::read_to_string(demo.join("keep.txt")).expect("pre-existing file was deleted"),
+        "original",
+        "a script modification survived rollback"
+    );
+    assert_eq!(
+        fs::read_to_string(demo.join("existing").join("note.txt"))
+            .expect("pre-existing nested file was deleted"),
+        "keep"
+    );
+    assert!(!demo.join("main.js").exists());
+    assert!(
+        !demo.join("src").exists(),
+        "a created directory was left behind"
+    );
+    assert!(
+        !demo.join("out").exists(),
+        "script-created output survived rollback"
+    );
+
+    let entries: Vec<String> = fs::read_dir(env.work())
+        .expect("failed to read the work dir")
+        .map(|entry| {
+            entry
+                .expect("failed to read a work dir entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(entries, ["demo"], "a snapshot backup was left behind");
+}
+
+#[test]
+fn force_script_success_discards_the_snapshot_backup() {
+    let env = TestEnv::new();
+    env.write_blueprint(
+        "mutate",
+        "directories:\n  - main.js\nscripts:\n\
+         \x20 - echo changed > keep.txt\n\
+         \x20 - mkdir out\n\
+         \x20 - echo junk > out/file.txt\n",
+    );
+
+    let demo = env.work().join("demo");
+    fs::create_dir(&demo).expect("failed to create the existing project dir");
+    fs::write(demo.join("keep.txt"), "original").expect("failed to seed a pre-existing file");
+
+    env.cmd()
+        .args(["init", "mutate", "demo", "--force"])
+        .assert()
+        .success();
+
+    assert_eq!(
+        fs::read_to_string(demo.join("keep.txt"))
+            .expect("the script output was missing")
+            .trim(),
+        "changed"
+    );
+    assert!(demo.join("main.js").is_file());
+    assert!(demo.join("out").join("file.txt").is_file());
+
+    let entries: Vec<String> = fs::read_dir(env.work())
+        .expect("failed to read the work dir")
+        .map(|entry| {
+            entry
+                .expect("failed to read a work dir entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(entries, ["demo"], "a snapshot backup was left behind");
+}

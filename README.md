@@ -126,9 +126,9 @@ fl      <command> [arguments]
 Notes:
 
 - `<project-name>` must be a single folder name. Path separators, `.`/`..`, trailing dots or spaces, the characters `<>:"|?*`, and Windows reserved device names such as `CON` or `COM1` are rejected.
-- File and directory names inside a blueprint follow the same rules. Declaring the same path twice, or as both a file and a directory, is an error.
+- File and directory names inside a blueprint follow the same rules. Declaring the same path twice, as both a file and a directory, or with names that collide only by case is an error.
 - `init` writes into the current working directory. Run it from the parent folder of the project you want to create.
-- If writing files or running a script fails, `init` removes the directory it created. With `--force`, only the entries added by that run are removed; pre-existing content is left untouched.
+- If writing files or running a script fails, `init` removes the directory it created. With `--force`, a run without scripts removes only the entries added by that run. When scripts run, the existing directory is snapshotted first and restored on failure, undoing script edits and removing script-created output; pre-existing content is left untouched.
 - `import` copies the source file as-is and currently overwrites an existing blueprint with the same name without prompting.
 - `list` shows blueprints with a lowercase `.yaml` extension.
 
@@ -235,6 +235,7 @@ fiatlux/
 │   ├── lib.rs                 # crate entry point shared by both binaries
 │   ├── main.rs                # fiatlux binary entry point
 │   ├── scripts.rs             # blueprint script execution
+│   ├── snapshot.rs            # forced-run backup and restore
 │   └── validate.rs            # path component validation
 ├── tests/
 │   ├── common/mod.rs          # isolated environment for CLI tests

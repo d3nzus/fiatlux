@@ -77,7 +77,7 @@ pub fn parse_source(source: &str) -> anyhow::Result<BlueprintDef> {
 /// rejecting duplicate or conflicting paths.
 pub fn build_plan(entries: &[FsEntry]) -> anyhow::Result<ScaffoldPlan> {
     let mut plan = ScaffoldPlan::default();
-    let mut seen: BTreeMap<PathBuf, NodeKind> = BTreeMap::new();
+    let mut seen: BTreeMap<String, (PathBuf, NodeKind)> = BTreeMap::new();
 
     collect(entries, Path::new(""), &mut plan, &mut seen)?;
 
@@ -88,7 +88,7 @@ fn collect(
     entries: &[FsEntry],
     base: &Path,
     plan: &mut ScaffoldPlan,
-    seen: &mut BTreeMap<PathBuf, NodeKind>,
+    seen: &mut BTreeMap<String, (PathBuf, NodeKind)>,
 ) -> anyhow::Result<()> {
     for entry in entries {
         match entry {
@@ -121,26 +121,51 @@ fn collect(
     Ok(())
 }
 
+fn collision_key(path: &Path) -> String {
+    path.components()
+        .map(|component| component.as_os_str().to_string_lossy().to_lowercase())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 fn register(
     path: &Path,
     kind: NodeKind,
-    seen: &mut BTreeMap<PathBuf, NodeKind>,
+    seen: &mut BTreeMap<String, (PathBuf, NodeKind)>,
 ) -> anyhow::Result<()> {
-    match seen.get(path) {
-        Some(existing) if *existing == kind => bail!(
-            "blueprint defines `{}` twice as a {}",
-            path.display(),
-            kind.label()
-        ),
-        Some(_) => bail!(
-            "blueprint path `{}` is used as both a file and a directory",
-            path.display()
-        ),
-        None => {
-            seen.insert(path.to_path_buf(), kind);
-            Ok(())
+    let key = collision_key(path);
+    if let Some((existing_path, existing_kind)) = seen.get(&key) {
+        let same_path = existing_path == path;
+        let same_kind = *existing_kind == kind;
+
+        match (same_path, same_kind) {
+            (true, true) => bail!(
+                "blueprint defines `{}` twice as a {}",
+                path.display(),
+                kind.label()
+            ),
+            (true, false) => bail!(
+                "blueprint path `{}` is used as both a file and a directory",
+                path.display()
+            ),
+            (false, true) => bail!(
+                "blueprint paths `{}` and `{}` collide on case-insensitive filesystems; \
+                 both are declared as a {}",
+                existing_path.display(),
+                path.display(),
+                kind.label()
+            ),
+            (false, false) => bail!(
+                "blueprint paths `{}` and `{}` collide on case-insensitive filesystems \
+                 as both a file and a directory",
+                existing_path.display(),
+                path.display()
+            ),
         }
     }
+
+    seen.insert(key, (path.to_path_buf(), kind));
+    Ok(())
 }
 
 /// Paths created by [`apply_plan`], in creation order.
@@ -205,11 +230,19 @@ pub fn apply_plan(
     for relative in &plan.files {
         let file = root.join(relative);
         match std::fs::symlink_metadata(&file) {
-            Ok(_) if force => {
+            Ok(meta) if meta.is_file() && force => {
                 eprintln!("Skipping existing file `{}`", file.display());
             }
-            Ok(_) => bail!(
+            Ok(meta) if meta.is_file() => bail!(
                 "file `{}` already exists; refusing to overwrite it",
+                file.display()
+            ),
+            Ok(meta) if meta.is_dir() => bail!(
+                "cannot create file `{}`: the path already exists and is a directory",
+                file.display()
+            ),
+            Ok(_) => bail!(
+                "cannot create file `{}`: the path already exists and is not a regular file",
                 file.display()
             ),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -256,10 +289,20 @@ mod tests {
         ))
         .expect("plan should build");
 
-        assert_eq!(paths(&plan.dirs), ["src", "src/components"]);
         assert_eq!(
-            paths(&plan.files),
-            ["src/components/Button.js", "src/main.js", "README.txt"]
+            plan.dirs,
+            [
+                PathBuf::from("src"),
+                PathBuf::from("src").join("components")
+            ]
+        );
+        assert_eq!(
+            plan.files,
+            [
+                PathBuf::from("src").join("components").join("Button.js"),
+                PathBuf::from("src").join("main.js"),
+                PathBuf::from("README.txt"),
+            ]
         );
     }
 
@@ -304,6 +347,37 @@ mod tests {
 
         assert!(
             err.to_string().contains("both a file and a directory"),
+            "message was: {err}"
+        );
+    }
+
+    #[test]
+    fn rejects_case_only_path_collisions() {
+        let err = build_plan(&directories("directories:\n  - README.md\n  - readme.md\n"))
+            .expect_err("case-only file collisions should fail");
+        assert!(
+            err.to_string().contains("case-insensitive"),
+            "message was: {err}"
+        );
+        assert!(
+            err.to_string().contains("README.md") && err.to_string().contains("readme.md"),
+            "message should name both paths: {err}"
+        );
+
+        let err = build_plan(&directories(
+            "directories:\n  - src:\n      - a.js\n  - SRC:\n      - b.js\n",
+        ))
+        .expect_err("case-only directory collisions should fail");
+        assert!(
+            err.to_string().contains("case-insensitive"),
+            "message was: {err}"
+        );
+
+        let err = build_plan(&directories("directories:\n  - src.txt\n  - SRC.txt: []\n"))
+            .expect_err("case-only file/directory collisions should fail");
+        assert!(
+            err.to_string().contains("case-insensitive")
+                && err.to_string().contains("both a file and a directory"),
             "message was: {err}"
         );
     }

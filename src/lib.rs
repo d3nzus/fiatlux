@@ -2,6 +2,7 @@ mod blueprint;
 mod cli;
 mod config;
 mod scripts;
+mod snapshot;
 mod validate;
 
 use std::process::ExitCode;
