@@ -2,19 +2,40 @@
 cli.rs contains cli logic using clap crate
 */
 
-use crate::blueprint::{generate_fs, parse_source};
+use crate::blueprint::{Created, apply_plan, build_plan, parse_source};
 use crate::config::blueprints_dir;
 use crate::scripts::run_scripts;
+use crate::snapshot::Snapshot;
+use crate::validate::validate_component;
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
+
+// ASCII banner printed above the top-level `--help` output. Kept as a separate
+// `before_help` string so subcommand help stays short. Trailing whitespace is
+// trimmed; without the `wrap_help` feature clap does not reflow these lines.
+// The first line stays on the opening quote line: a `\` line continuation
+// would strip the leading indentation of the next line.
+const BANNER: &str = "           :!  .:
+           7! ^YY.                .........                   ..       .
+          .^ !?~:                J&##&&&&&&!                 7&#Y    7GB:
+             .                   Y@@@P55PPJ.:!7:  ~!77777^ !!5@@@?7^!@@@:     !77~ ~77~ ^77!  ~77:
+   ...               .:~!~       J@@&7!!:  :&@@~.G@@@@@@@J.@@@@@@@@P7@@&:     B@@5 P@@B :G@@5G@@5.
+  .~?5!              ~~...       J@@@@@@7  ~@@@~^@@@J!&@@J ~~5@@&7~:7@@&:     B@@5 P@@G   Y@@@@?
+   ^~~7!             .?5?~       J@@&!~!:  ^@@@~^@@@!.&@@J   ?@@&.  7@@@^ ... B@@5 P@@G   !@@@&^
+   :^^:.               ^^:       Y@@&.     ~@@@~:&@@&&@@@J   ?@@@:  ?@@@&&&&&^5@@@&@@@Y  J@@#&@@!
+                                 7PP5.     :PPP^ ^YPPPPPP!   !PP5.  ~PPPPPPPP: !5PPPY!  ~PP5:^PPP^
+            .^7!.~
+            J5! ?!
+            ^^  :.";
 
 // the CLI struct inherits from clap::Parser, which provides the command line parsing functionality
 #[derive(Parser)]
 #[command(
     name = "fiatlux",
     version,
-    about = "Customizable project bootstrapper by D3nzus"
+    about = "Customizable project bootstrapper by D3nzus",
+    before_help = BANNER
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -27,8 +48,15 @@ pub enum Commands {
     Init {
         blueprint: String,
         project_name: String,
+        /// Print the plan without creating files or running scripts
         #[arg(long)]
         dry_run: bool,
+        /// Scaffold into an existing project directory; existing files are skipped
+        #[arg(long)]
+        force: bool,
+        /// Keep the partially generated project when writing or a script fails
+        #[arg(long)]
+        keep_on_error: bool,
     },
     /// - lists usable blueprints
     List,
@@ -47,15 +75,11 @@ pub fn match_command() -> anyhow::Result<()> {
             blueprint,
             project_name,
             dry_run,
+            force,
+            keep_on_error,
         } => {
-            let project_name_path = Path::new(&project_name);
-            if !matches!(
-                project_name_path.components().next(),
-                Some(Component::Normal(_))
-            ) || project_name_path.components().count() != 1
-            {
-                bail!("project name must be a single folder name");
-            }
+            validate_component(&project_name, "project name")?;
+            validate_component(&blueprint, "blueprint name")?;
 
             let dir = blueprints_dir()?;
             let blueprint_path = dir.join(format!("{blueprint}.yaml"));
@@ -71,6 +95,11 @@ pub fn match_command() -> anyhow::Result<()> {
                 format!("could not parse blueprint `{}`", blueprint_path.display())
             })?;
 
+            // Build the plan before the dry-run branch so semantic problems
+            // (invalid names, duplicate paths, conflicts) fail in a dry run too.
+            let plan = build_plan(&blueprint_def.directories)
+                .with_context(|| format!("invalid blueprint `{}`", blueprint_path.display()))?;
+
             let destination = std::env::current_dir()
                 .context("could not determine the current working directory")?
                 .join(&project_name);
@@ -80,28 +109,127 @@ pub fn match_command() -> anyhow::Result<()> {
                     "Would scaffold '{project_name}' with '{blueprint}' at {}",
                     destination.display()
                 );
+                println!(
+                    "  {} directories, {} files, {} scripts",
+                    plan.dirs.len(),
+                    plan.files.len(),
+                    blueprint_def.scripts.len()
+                );
                 return Ok(());
             }
 
-            std::fs::create_dir(&destination).with_context(|| {
-                format!(
-                    "could not create project directory `{}`",
+            let destination_exists = match std::fs::symlink_metadata(&destination) {
+                Ok(meta) if !meta.is_dir() => bail!(
+                    "destination `{}` exists and is not a directory",
                     destination.display()
-                )
-            })?;
-            println!("Created project directory `{}`", destination.display());
+                ),
+                Ok(_) => true,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+                Err(err) => {
+                    return Err(err)
+                        .with_context(|| format!("could not inspect `{}`", destination.display()));
+                }
+            };
 
-            generate_fs(&blueprint_def.directories, &destination).with_context(|| {
-                format!("could not generate project in `{}`", destination.display())
-            })?;
-            println!("Generated project files in `{}`", destination.display());
-
-            run_scripts(&blueprint_def.scripts, &destination).with_context(|| {
-                format!(
-                    "could not run blueprint scripts in `{}`",
+            if destination_exists && !force {
+                bail!(
+                    "project directory `{}` already exists; pass `--force` to scaffold into it",
                     destination.display()
-                )
-            })?;
+                );
+            }
+
+            // A forced run with scripts can modify pre-existing files and
+            // create untracked output, so snapshot the directory before
+            // touching it. A failed run restores this snapshot verbatim.
+            let mut snapshot =
+                if destination_exists && !keep_on_error && !blueprint_def.scripts.is_empty() {
+                    Some(Snapshot::capture(&destination).with_context(|| {
+                        format!(
+                            "could not back up existing project directory `{}`",
+                            destination.display()
+                        )
+                    })?)
+                } else {
+                    None
+                };
+
+            if destination_exists {
+                println!(
+                    "Reusing existing project directory `{}`",
+                    destination.display()
+                );
+            } else {
+                std::fs::create_dir(&destination).with_context(|| {
+                    format!(
+                        "could not create project directory `{}`",
+                        destination.display()
+                    )
+                })?;
+                println!("Created project directory `{}`", destination.display());
+            }
+
+            let mut created = Created::default();
+            let outcome = apply_plan(&plan, &destination, force, &mut created)
+                .with_context(|| {
+                    format!("could not generate project in `{}`", destination.display())
+                })
+                .and_then(|()| {
+                    println!("Generated project files in `{}`", destination.display());
+
+                    run_scripts(&blueprint_def.scripts, &destination).with_context(|| {
+                        format!(
+                            "could not run blueprint scripts in `{}`",
+                            destination.display()
+                        )
+                    })
+                });
+
+            if let Err(err) = outcome {
+                if keep_on_error {
+                    eprintln!(
+                        "Kept partial project at `{}` (--keep-on-error)",
+                        destination.display()
+                    );
+                } else if let Some(snapshot) = snapshot.take() {
+                    match snapshot.restore() {
+                        Ok(()) => eprintln!(
+                            "warning: left pre-existing directory `{}` in place; \
+                             restored its previous contents",
+                            destination.display()
+                        ),
+                        Err(restore) => eprintln!(
+                            "warning: could not restore pre-existing directory `{}`: {restore:#}",
+                            destination.display()
+                        ),
+                    }
+                } else if destination_exists {
+                    // Only remove what this run created; pre-existing content
+                    // stays in place.
+                    created.rollback();
+                    eprintln!(
+                        "warning: left pre-existing directory `{}` in place",
+                        destination.display()
+                    );
+                } else {
+                    match std::fs::remove_dir_all(&destination) {
+                        Ok(()) => {
+                            eprintln!("Removed partial project at `{}`", destination.display())
+                        }
+                        Err(cleanup) => eprintln!(
+                            "warning: could not remove `{}`: {cleanup}",
+                            destination.display()
+                        ),
+                    }
+                }
+
+                return Err(err);
+            }
+
+            let discard = snapshot.take().map(Snapshot::discard);
+            if let Some(Err(err)) = discard {
+                eprintln!("warning: {err:#}");
+            }
+
             println!("Successfully ran blueprint scripts");
 
             println!("Scaffolded '{project_name}' at {}", destination.display());
@@ -135,6 +263,8 @@ pub fn match_command() -> anyhow::Result<()> {
             blueprint_name,
             source,
         } => {
+            validate_component(&blueprint_name, "blueprint name")?;
+
             let dir = blueprints_dir()?;
             let dest = dir.join(format!("{blueprint_name}.yaml"));
 
